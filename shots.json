@@ -1,0 +1,18 @@
+[
+  {
+    "name": "1-grid-start.png",
+    "query": "?shot=start"
+  },
+  {
+    "name": "2-lap-dua.png",
+    "query": "?shot=play"
+  },
+  {
+    "name": "3-item-roket.png",
+    "query": "?shot=item"
+  },
+  {
+    "name": "4-podium.png",
+    "query": "?shot=finish"
+  }
+]

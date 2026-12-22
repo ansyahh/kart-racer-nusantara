@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kart Nusantara GP</title>
+<style>
+html,body{margin:0;height:100%;background:#0b2e3d;overflow:hidden;font-family:Verdana,Geneva,sans-serif}
+#wrap{height:100%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,#175d73,#082633 75%)}
+canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);box-shadow:0 18px 60px #0009;border-radius:10px;background:#79b657}
+</style></head><body><div id="wrap"><canvas id="c" width="1280" height="720"></canvas></div>
+<script>
+"use strict";
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const W=1280,H=720,TAU=Math.PI*2;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t;
+function angDiff(a,b){let d=(a-b)%TAU;if(d>Math.PI)d-=TAU;if(d<-Math.PI)d+=TAU;return d}
+// ---- Sirkuit: titik kontrol loop tertutup (Candi & Pantai) ----
+const CTRL=[[420,1180],[420,760],[620,470],[980,430],[1240,620],[1510,520],[1830,560],[2050,820],[1980,1130],[1660,1260],[1390,1080],[1120,1240],[820,1320],[560,1310]];
+const WORLD={w:2400,h:1700},ROAD=150;
+function catmull(p0,p1,p2,p3,t){const t2=t*t,t3=t2*t;return[
+ .5*((2*p1[0])+(-p0[0]+p2[0])*t+(2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2+(-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),
+ .5*((2*p1[1])+(-p0[1]+p2[1])*t+(2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2+(-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3)];}
+const PTS=[];
+for(let i=0;i<CTRL.length;i++){const p0=CTRL[(i-1+CTRL.length)%CTRL.length],p1=CTRL[i],p2=CTRL[(i+1)%CTRL.length],p3=CTRL[(i+2)%CTRL.length];
+ for(let j=0;j<28;j++)PTS.push(catmull(p0,p1,p2,p3,j/28));}
+const N=PTS.length;
+const TANG=PTS.map((p,i)=>{const q=PTS[(i+1)%N],r=PTS[(i-1+N)%N];const a=Math.atan2(q[1]-r[1],q[0]-r[0]);return a;});
+function nearest(x,y,hint){let best=1e18,bi=0;
+ if(hint===undefined){for(let i=0;i<N;i++){const dx=x-PTS[i][0],dy=y-PTS[i][1],d=dx*dx+dy*dy;if(d<best){best=d;bi=i;}}}
+ else{for(let k=-45;k<=45;k++){const i=(hint+k+N)%N,dx=x-PTS[i][0],dy=y-PTS[i][1],d=dx*dx+dy*dy;if(d<best){best=d;bi=i;}}}
+ return{idx:bi,dist:Math.sqrt(best)};}
+// dekorasi deterministik di luar jalan
+let seed=1234567;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+const palms=[],temples=[],rocks=[];
+for(let i=0;i<260;i++){const x=60+rnd()*2280,y=60+rnd()*1580;if(nearest(x,y).dist>ROAD/2+55)palms.push([x,y,.7+rnd()*.7,rnd()*TAU]);}
+for(let i=0;i<90;i++){const x=60+rnd()*2280,y=60+rnd()*1580;if(nearest(x,y).dist>ROAD/2+40)rocks.push([x,y,8+rnd()*20]);}
+[[1050,760],[1600,900],[700,950],[2050,380],[300,350]].forEach(p=>{if(nearest(p[0],p[1]).dist>ROAD/2+90)temples.push(p);});
+const NAMES=[["Kamu","#e63946"],["Sinta","#f4a261"],["Bima","#2a9d8f"],["Raka","#4361ee"],["Dewi","#9b5de5"],["Agus","#f15bb5"],["Putri","#00bbf9"],["Joko","#fee440"]];
+const ITEMS=["boost","pisang","roket"];
+let state="title",countT=0,raceT=0,karts=[],boxes=[],bananas=[],rockets=[],particles=[],finishOrder=[],msg="",msgT=0;
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(e.key.toLowerCase()))e.preventDefault();
+ if(e.key===" "&&state==="race")useItem(karts[0]);
+ if((e.key==="Enter"||e.key===" ")&&state==="title")startRace();
+ if((e.key==="Enter"||e.key==="r"||e.key==="R")&&state==="finish")startRace();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let audio=null;function beep(f,d=.12,type="square",g=.05){try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();
+ const o=audio.createOscillator(),v=audio.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,audio.currentTime);
+ v.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);o.connect(v).connect(audio.destination);o.start();o.stop(audio.currentTime+d);}catch(e){}}
+function gridSpot(slot){ // slot 0..7 di belakang garis start (idx 0), dua kolom
+ const back=48+Math.floor(slot/2)*68,side=(slot%2?38:-38),i=(N-Math.round(back/14))%N;
+ const a=TANG[i];return{x:PTS[i][0]+Math.cos(a+Math.PI/2)*side,y:PTS[i][1]+Math.sin(a+Math.PI/2)*side,ang:a,idx:i};}
+function reset(){
+ karts=NAMES.map((n,i)=>{const g=gridSpot(i);return{name:n[0],color:n[1],x:g.x,y:g.y,ang:g.ang,vx:0,vy:0,speed:0,
+  idx:g.idx,prog:-Math.floor(i/2)*4-(i%2),lap:1,item:null,boost:0,spin:0,finished:false,finishT:0,
+  skill:.86+((i*37)%10)/70,offset:((i*53)%61)-30,wobble:i*1.7,ai:i>0};});
+ boxes=[];[40,120,205,290].forEach(base=>{[-42,0,42].forEach(off=>{const i=base%N,a=TANG[i];
+  boxes.push({x:PTS[i][0]+Math.cos(a+Math.PI/2)*off,y:PTS[i][1]+Math.sin(a+Math.PI/2)*off,idx:i,taken:0});});});
+ bananas=[];rockets=[];particles=[];finishOrder=[];raceT=0;msg="";msgT=0;
+}
+function startRace(){reset();state="count";countT=3.999;beep(440,.15);}
+function rankOf(k){const sorted=[...karts].sort((a,b)=>b.prog-a.prog);return sorted.indexOf(k)+1;}
+function useItem(k){if(!k.item||k.finished)return;const it=k.item;k.item=null;
+ if(it==="boost"){k.boost=1.6;if(!k.ai){beep(880,.25,"sawtooth",.06);flash("BOOST!");}}
+ else if(it==="pisang"){bananas.push({x:k.x-Math.cos(k.ang)*34,y:k.y-Math.sin(k.ang)*34,owner:k,t:25});if(!k.ai){beep(520,.12);flash("Pisang dijatuhkan!");}}
+ else{ // roket ke kart di depan terdekat
+  let target=null,bd=1e9;for(const o of karts){if(o!==k&&o.prog>k.prog&&o.prog-k.prog<bd){bd=o.prog-k.prog;target=o;}}
+  rockets.push({x:k.x+Math.cos(k.ang)*30,y:k.y+Math.sin(k.ang)*30,ang:k.ang,target,owner:k,t:4});
+  if(!k.ai){beep(300,.3,"sawtooth",.06);flash("Roket meluncur!");}}}
+function flash(s){msg=s;msgT=1.6;}
+function spinKart(k,why){if(k.spin>0)return;k.spin=1.1;k.speed*=.25;if(!k.ai){beep(160,.35,"square",.07);flash(why);}}
+function stepKart(k,dt){
+ const near=nearest(k.x,k.y,k.idx);
+ let delta=near.idx-k.idx;if(delta>N/2)delta-=N;if(delta<-N/2)delta+=N;
+ k.prog+=delta;k.idx=near.idx;
+ const newLap=Math.floor(k.prog/N)+1;
+ if(newLap>k.lap){k.lap=newLap;
+  if(k.lap>3&&!k.finished){k.finished=true;k.finishT=raceT;finishOrder.push(k);
+   if(!k.ai){state="finish";beep(784,.4,"triangle",.08);setTimeout(()=>beep(1046,.5,"triangle",.08),200);}}
+  else if(!k.ai&&k.lap<=3){flash("Lap "+k.lap+" / 3");beep(660,.18,"triangle",.07);}}
+ const offroad=near.dist>ROAD/2-6;
+ let throttle=0,steer=0;
+ if(!k.ai){
+  if(keys["arrowup"]||keys["w"])throttle=1;
+  if(keys["arrowdown"]||keys["s"])throttle=-.55;
+  if(keys["arrowleft"]||keys["a"])steer=-1;
+  if(keys["arrowright"]||keys["d"])steer=1;
+ }else if(!k.finished){
+  const look=PTS[(k.idx+16)%N],a=TANG[k.idx];
+  const tx=look[0]+Math.cos(a+Math.PI/2)*(k.offset+Math.sin(raceT*.5+k.wobble)*14);
+  const ty=look[1]+Math.sin(a+Math.PI/2)*(k.offset+Math.sin(raceT*.5+k.wobble)*14);
+  const want=Math.atan2(ty-k.y,tx-k.x),d=angDiff(want,k.ang);
+  steer=clamp(d*2.2,-1,1);throttle=Math.abs(d)>1.1?.35:1;
+  if(k.item&&Math.random()<dt*.35)useItem(k);
+ }
+ if(k.spin>0){k.spin-=dt;k.ang+=dt*11;throttle=0;}
+ const playerRank=rankOf(karts[0]);
+ let top=(k.ai?300*k.skill*(1+clamp((rankOf(k)-4)*.012,-.04,.05)):318);
+ if(offroad)top*=.45;
+ if(k.boost>0){k.boost-=dt;top=470;throttle=Math.max(throttle,1);
+  particles.push({x:k.x-Math.cos(k.ang)*24,y:k.y-Math.sin(k.ang)*24,vx:-Math.cos(k.ang)*90+(Math.random()-.5)*50,vy:-Math.sin(k.ang)*90+(Math.random()-.5)*50,t:.4,c:"#ffb703",r:7});}
+ const accel=throttle>0?235:-190;
+ k.speed+=accel*throttle*dt;
+ k.speed-=k.speed*(offroad?1.5:.32)*dt;
+ k.speed=clamp(k.speed,-95,top);
+ const grip=clamp(Math.abs(k.speed)/150,0,1);
+ k.ang+=steer*2.55*grip*dt*Math.sign(k.speed||1);
+ k.x+=Math.cos(k.ang)*k.speed*dt;k.y+=Math.sin(k.ang)*k.speed*dt;
+ k.x=clamp(k.x,25,WORLD.w-25);k.y=clamp(k.y,25,WORLD.h-25);
+ // item boxes
+ if(!k.item)for(const b of boxes){if(b.taken<=0&&Math.hypot(k.x-b.x,k.y-b.y)<34){
+   b.taken=6;k.item=ITEMS[Math.floor(Math.random()*3)];
+   if(!k.ai){beep(990,.15,"triangle",.07);flash("Dapat "+k.item.toUpperCase()+" — tekan SPASI");}break;}}
+ for(const b of bananas){if(b.owner!==k&&Math.hypot(k.x-b.x,k.y-b.y)<26){b.t=0;spinKart(k,"Kena pisang!");}}
+}
+function step(dt){
+ if(state==="count"){countT-=dt;const c=Math.ceil(countT);
+  if(c!==step._c&&c>=1){step._c=c;beep(440,.15);}
+  if(countT<=0){state="race";flash("GO!");beep(880,.35,"triangle",.08);}return;}
+ if(state!=="race")return;
+ raceT+=dt;if(msgT>0)msgT-=dt;
+ for(const b of boxes)if(b.taken>0)b.taken-=dt;
+ for(const k of karts)stepKart(k,dt);
+ // tabrakan antar kart: dorong halus
+ for(let i=0;i<karts.length;i++)for(let j=i+1;j<karts.length;j++){const a=karts[i],b=karts[j];
+  const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+  if(d>0&&d<38){const push=(38-d)/2,ux=dx/d,uy=dy/d;a.x-=ux*push;a.y-=uy*push;b.x+=ux*push;b.y+=uy*push;
+   const s=(a.speed+b.speed)/2;a.speed=lerp(a.speed,s,.35);b.speed=lerp(b.speed,s,.35);}}
+ bananas=bananas.filter(b=>(b.t-=dt)>0);
+ for(const r of rockets){r.t-=dt;
+  if(r.target&&!r.target.finished){const want=Math.atan2(r.target.y-r.y,r.target.x-r.x);
+   r.ang+=clamp(angDiff(want,r.ang),-3.2*dt,3.2*dt);}
+  r.x+=Math.cos(r.ang)*520*dt;r.y+=Math.sin(r.ang)*520*dt;
+  particles.push({x:r.x,y:r.y,vx:0,vy:0,t:.3,c:"#ff8500",r:5});
+  if(r.target&&Math.hypot(r.x-r.target.x,r.y-r.target.y)<30){r.t=0;spinKart(r.target,"Kena roket!");}}
+ rockets=rockets.filter(r=>r.t>0);
+ particles=particles.filter(p=>{p.t-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;return p.t>0;});
+ // AI yang belum finish saat pemain finish tetap diurutkan dari prog untuk podium
+}
+// ---------- gambar ----------
+function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+function drawKart(k){
+ ctx.save();ctx.translate(k.x,k.y);ctx.rotate(k.ang);
+ ctx.fillStyle="#0005";ctx.beginPath();ctx.ellipse(3,6,26,15,0,0,TAU);ctx.fill();
+ ctx.fillStyle="#222";[[-15,-15],[13,-15],[-15,10],[13,10]].forEach(p=>{rr(p[0],p[1],13,8,3);ctx.fill();});
+ ctx.fillStyle=k.color;rr(-22,-13,44,26,9);ctx.fill();
+ ctx.fillStyle="#fff";rr(8,-10,14,20,5);ctx.fill();           // hidung
+ ctx.fillStyle=k.color;rr(-12,-9,20,18,6);ctx.fill();          // kokpit
+ ctx.fillStyle="#ffe0bd";ctx.beginPath();ctx.arc(-3,0,7.5,0,TAU);ctx.fill(); // kepala
+ ctx.fillStyle=k.color;ctx.beginPath();ctx.arc(-3,0,7.5,Math.PI*.95,Math.PI*2.05);ctx.fill(); // helm
+ ctx.fillStyle="#111";rr(-24,-14,6,28,2);ctx.fill();           // spoiler
+ if(k.boost>0){ctx.fillStyle="#ffb703";ctx.beginPath();ctx.moveTo(-24,-6);ctx.lineTo(-46-Math.random()*14,0);ctx.lineTo(-24,6);ctx.fill();}
+ ctx.restore();
+ ctx.save();ctx.font="bold 15px Verdana";ctx.textAlign="center";
+ ctx.fillStyle="#000a";ctx.fillText(k.name,k.x+1,k.y-27);
+ ctx.fillStyle=k.ai?"#fff":"#ffe45e";ctx.fillText(k.name,k.x,k.y-28);ctx.restore();
+}
+function drawWorld(cam){
+ ctx.save();ctx.translate(-cam.x,-cam.y);
+ // rumput + pantai + laut di tepi selatan
+ ctx.fillStyle="#79b657";ctx.fillRect(cam.x-20,cam.y-20,W+40,H+40);
+ ctx.fillStyle="#6aa84f";for(let x=0;x<WORLD.w;x+=160)for(let y=0;y<WORLD.h;y+=160)
+   if(((x+y)/160)%2===0)ctx.fillRect(x,y,160,160);
+ ctx.fillStyle="#f2d492";ctx.fillRect(0,1480,WORLD.w,220);
+ ctx.fillStyle="#2ec4b6";ctx.fillRect(0,1560,WORLD.w,140);
+ ctx.strokeStyle="#ffffffaa";ctx.lineWidth=5;ctx.beginPath();
+ for(let x=0;x<=WORLD.w;x+=40)ctx.lineTo(x,1562+Math.sin(x/90+raceT*2)*5);ctx.stroke();
+ for(const r of rocks){ctx.fillStyle="#9c9484";ctx.beginPath();ctx.ellipse(r[0],r[1],r[2],r[2]*.7,0,0,TAU);ctx.fill();}
+ // candi bertingkat
+ for(const t of temples){for(let i=0;i<4;i++){const w=120-i*24;
+   ctx.fillStyle=i%2?"#8d7b68":"#a08b74";rr(t[0]-w/2,t[1]-w/2,w,w,6);ctx.fill();
+   ctx.strokeStyle="#6f5f4e";ctx.lineWidth=3;ctx.stroke();}
+  ctx.fillStyle="#5d4c3a";ctx.beginPath();ctx.arc(t[0],t[1],13,0,TAU);ctx.fill();}
+ const path=()=>{ctx.beginPath();PTS.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();};
+ ctx.lineJoin="round";ctx.lineCap="round";
+ ctx.strokeStyle="#d62828";ctx.lineWidth=ROAD+22;path();ctx.stroke();      // kerb merah
+ ctx.strokeStyle="#f8f9fa";ctx.setLineDash([46,46]);ctx.lineWidth=ROAD+22;path();ctx.stroke();ctx.setLineDash([]);
+ ctx.strokeStyle="#4a4e57";ctx.lineWidth=ROAD;path();ctx.stroke();          // aspal
+ ctx.strokeStyle="#f8f9fa";ctx.setLineDash([34,40]);ctx.lineWidth=6;path();ctx.stroke();ctx.setLineDash([]);
+ // garis start kotak-kotak
+ ctx.save();const s=PTS[0];ctx.translate(s[0],s[1]);ctx.rotate(TANG[0]);
+ for(let rI=0;rI<3;rI++)for(let cI=0;cI<10;cI++){ctx.fillStyle=(rI+cI)%2?"#111":"#fff";
+  ctx.fillRect(-12+rI*9,-ROAD/2+cI*(ROAD/10),9,ROAD/10);}ctx.restore();
+ // item boxes
+ for(const b of boxes){if(b.taken>0)continue;const bob=Math.sin(raceT*4+b.x)*4;
+  ctx.save();ctx.translate(b.x,b.y+bob);ctx.rotate(Math.sin(raceT*2+b.y)*.18);
+  ctx.fillStyle="#ffd60a";rr(-17,-17,34,34,7);ctx.fill();
+  ctx.strokeStyle="#e07a00";ctx.lineWidth=4;ctx.stroke();
+  ctx.fillStyle="#7f4f00";ctx.font="bold 24px Verdana";ctx.textAlign="center";ctx.fillText("?",0,9);ctx.restore();}
+ for(const b of bananas){ctx.save();ctx.translate(b.x,b.y);ctx.rotate(.6);
+  ctx.strokeStyle="#ffd60a";ctx.lineWidth=8;ctx.lineCap="round";
+  ctx.beginPath();ctx.arc(0,-4,13,.25,Math.PI-.25);ctx.stroke();
+  ctx.strokeStyle="#e0a800";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(11,3);ctx.lineTo(16,-5);ctx.stroke();ctx.restore();}
+ for(const p of particles){ctx.globalAlpha=clamp(p.t*2.4,0,1);ctx.fillStyle=p.c;
+  ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,TAU);ctx.fill();}
+ ctx.globalAlpha=1;
+ for(const r of rockets){ctx.save();ctx.translate(r.x,r.y);ctx.rotate(r.ang);
+  ctx.fillStyle="#e63946";rr(-14,-6,26,12,6);ctx.fill();
+  ctx.fillStyle="#fff";ctx.beginPath();ctx.moveTo(12,-6);ctx.lineTo(24,0);ctx.lineTo(12,6);ctx.fill();
+  ctx.fillStyle="#ffb703";ctx.beginPath();ctx.moveTo(-14,-5);ctx.lineTo(-28,0);ctx.lineTo(-14,5);ctx.fill();ctx.restore();}
+ for(const k of [...karts].sort((a,b)=>a.y-b.y))drawKart(k);
+ // palem di atas kart (kanopi)
+ for(const p of palms){ctx.save();ctx.translate(p[0],p[1]);ctx.rotate(p[3]);ctx.scale(p[2],p[2]);
+  ctx.strokeStyle="#2d6a4f";ctx.lineWidth=7;ctx.lineCap="round";
+  for(let i=0;i<6;i++){const a=i/6*TAU;ctx.beginPath();ctx.moveTo(0,0);
+   ctx.quadraticCurveTo(Math.cos(a)*26,Math.sin(a)*26,Math.cos(a)*44,Math.sin(a)*44+9);ctx.stroke();}
+  ctx.fillStyle="#40916c";ctx.beginPath();ctx.arc(0,0,9,0,TAU);ctx.fill();ctx.restore();}
+ ctx.restore();
+}
+function panel(x,y,w,h){ctx.fillStyle="#082633cc";rr(x,y,w,h,14);ctx.fill();
+ ctx.strokeStyle="#ffffff55";ctx.lineWidth=2;ctx.stroke();}
+function drawHUD(){
+ const p=karts[0],pos=rankOf(p);
+ panel(22,20,252,104);ctx.textAlign="left";ctx.fillStyle="#ffe45e";
+ ctx.font="bold 44px Verdana";ctx.fillText(pos+" / 8",40,72);
+ ctx.fillStyle="#fff";ctx.font="bold 21px Verdana";
+ ctx.fillText("Lap "+clamp(p.lap,1,3)+" / 3",40,106);
+ ctx.font="17px Verdana";ctx.fillText("⏱ "+raceT.toFixed(1)+" dtk",150,106);
+ panel(W-272,20,250,104);ctx.textAlign="right";ctx.fillStyle="#fff";
+ ctx.font="bold 40px Verdana";ctx.fillText(Math.round(Math.abs(p.speed)*.36)+" km/j",W-42,72);
+ ctx.font="bold 19px Verdana";ctx.fillStyle=p.item?"#ffd60a":"#ffffff88";
+ ctx.fillText(p.item?("Item: "+p.item.toUpperCase()+" [SPASI]"):"Item: —",W-42,106);
+ // minimap
+ panel(W-232,H-212,210,190);ctx.save();ctx.translate(W-232+12,H-212+12);ctx.scale(186/WORLD.w,166/WORLD.h);
+ ctx.strokeStyle="#f8f9fa";ctx.lineWidth=26;ctx.lineJoin="round";ctx.beginPath();
+ PTS.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.stroke();
+ for(const k of karts){ctx.fillStyle=k.color;ctx.beginPath();ctx.arc(k.x,k.y,k.ai?34:48,0,TAU);ctx.fill();
+  ctx.strokeStyle="#fff";ctx.lineWidth=10;ctx.stroke();}
+ ctx.restore();
+ // daftar posisi kecil
+ panel(22,H-212,196,190);ctx.textAlign="left";ctx.font="bold 16px Verdana";
+ [...karts].sort((a,b)=>b.prog-a.prog).forEach((k,i)=>{
+  ctx.fillStyle=k.ai?"#fff":"#ffe45e";
+  ctx.fillText((i+1)+". "+k.name,40,H-178+i*21);});
+ if(msgT>0){ctx.textAlign="center";ctx.font="bold 40px Verdana";
+  ctx.fillStyle="#000a";ctx.fillText(msg,W/2+2,150);ctx.fillStyle="#ffe45e";ctx.fillText(msg,W/2,148);}
+}
+function drawTitle(){
+ const cam={x:clamp(karts[0].x-W/2,0,WORLD.w-W),y:clamp(karts[0].y-H/2,0,WORLD.h-H)};
+ drawWorld(cam);
+ ctx.fillStyle="#08263388";ctx.fillRect(0,0,W,H);
+ ctx.textAlign="center";
+ ctx.font="bold 84px Verdana";ctx.fillStyle="#000a";ctx.fillText("KART NUSANTARA GP",W/2+4,196);
+ ctx.fillStyle="#ffd60a";ctx.fillText("KART NUSANTARA GP",W/2,192);
+ ctx.font="bold 30px Verdana";ctx.fillStyle="#fff";
+ ctx.fillText("Sirkuit Candi & Pantai — 8 pembalap, 3 lap, satu juara!",W/2,248);
+ panel(W/2-360,292,720,238);ctx.font="24px Verdana";ctx.fillStyle="#fff";
+ ["↑ / W  gas        ↓ / S  rem & mundur","← → / A D  belok        SPASI  pakai item",
+  "Ambil kotak ? untuk boost, pisang, atau roket.","Hindari rumput — di luar aspal kart melambat!",
+  "","Lawan: Sinta • Bima • Raka • Dewi • Agus • Putri • Joko"].forEach((s,i)=>
+  ctx.fillText(s,W/2,342+i*36));
+ ctx.font="bold 34px Verdana";ctx.fillStyle="#7bf1a8";
+ if(Math.floor(performance.now()/550)%2===0)ctx.fillText("Tekan ENTER untuk balapan!",W/2,612);
+}
+function drawFinish(){
+ const cam={x:clamp(karts[0].x-W/2,0,WORLD.w-W),y:clamp(karts[0].y-H/2,0,WORLD.h-H)};
+ drawWorld(cam);ctx.fillStyle="#08263399";ctx.fillRect(0,0,W,H);
+ const order=[...karts].sort((a,b)=>b.prog-a.prog),pos=order.indexOf(karts[0])+1;
+ ctx.textAlign="center";ctx.font="bold 72px Verdana";ctx.fillStyle="#ffd60a";
+ ctx.fillText(pos===1?"🏆 JUARA!":"FINISH — Posisi "+pos,W/2,128);
+ // podium 3 besar
+ const heights=[170,120,92],xs=[W/2,W/2-230,W/2+230];
+ [0,1,2].forEach(i=>{const k=order[i],h=heights[i];
+  ctx.fillStyle=["#ffd60a","#ced4da","#e0a458"][i];rr(xs[i]-95,470-h,190,h,8);ctx.fill();
+  ctx.fillStyle="#082633";ctx.font="bold 54px Verdana";ctx.fillText(String(i+1),xs[i],470-h+64);
+  ctx.save();ctx.translate(xs[i],470-h-38);ctx.scale(1.5,1.5);
+  const tmp={...k,x:0,y:0,ang:-Math.PI/2,boost:0};drawKart(tmp);ctx.restore();
+  ctx.fillStyle="#fff";ctx.font="bold 25px Verdana";ctx.fillText(k.name,xs[i],470-h-92);});
+ panel(W/2-300,492,600,150);ctx.font="bold 21px Verdana";ctx.textAlign="left";
+ order.forEach((k,i)=>{ctx.fillStyle=k.ai?"#fff":"#ffe45e";
+  ctx.fillText((i+1)+". "+k.name,W/2-270+(i>3?310:0),530+(i%4)*30);});
+ ctx.textAlign="center";ctx.font="bold 27px Verdana";ctx.fillStyle="#7bf1a8";
+ ctx.fillText("Waktu kamu: "+karts[0].finishT.toFixed(1)+" dtk — ENTER untuk balapan lagi",W/2,688);
+}
+function draw(){
+ if(state==="title"){drawTitle();return;}
+ if(state==="finish"){drawFinish();return;}
+ const p=karts[0];
+ const cam={x:clamp(p.x+Math.cos(p.ang)*90-W/2,0,WORLD.w-W),
+            y:clamp(p.y+Math.sin(p.ang)*90-H/2,0,WORLD.h-H)};
+ drawWorld(cam);drawHUD();
+ if(state==="count"){ctx.textAlign="center";ctx.font="bold 150px Verdana";
+  const c=Math.ceil(countT);ctx.fillStyle="#000a";ctx.fillText(c,W/2+4,H/2+54);
+  ctx.fillStyle="#ffd60a";ctx.fillText(c,W/2,H/2+50);
+  ctx.font="bold 30px Verdana";ctx.fillStyle="#fff";
+  ctx.fillText("Siap… gas dengan ↑ / W, item dengan SPASI",W/2,H/2+120);}
+}
+// ---- mode screenshot deterministik (?shot=start|play|item|finish) ----
+const shot=new URLSearchParams(location.search).get("shot");
+reset();
+if(shot==="play"||shot==="item"){
+ state="race";raceT=47.3;
+ // sebar kart di tengah sirkuit seolah lap 2
+ karts.forEach((k,i)=>{const idx=(150-i*7+N)%N,a=TANG[idx],off=(i%3-1)*38;
+  k.x=PTS[idx][0]+Math.cos(a+Math.PI/2)*off;k.y=PTS[idx][1]+Math.sin(a+Math.PI/2)*off;
+  k.ang=a;k.idx=idx;k.prog=N+150-i*7;k.lap=2;k.speed=260-i*9;});
+ karts[0].item=shot==="item"?"roket":"boost";if(shot==="item"){karts[0].boost=1;
+  bananas.push({x:karts[2].x-60,y:karts[2].y+30,owner:karts[0],t:9});
+  rockets.push({x:karts[0].x+120,y:karts[0].y-40,ang:karts[0].ang,target:karts[1],owner:karts[0],t:3});}
+ flash(shot==="item"?"Dapat ROKET — tekan SPASI":"Lap 2 / 3");
+}else if(shot==="finish"){
+ state="finish";raceT=118.4;
+ karts.forEach((k,i)=>{k.prog=3*N+40-i*22;k.lap=4;k.finished=true;k.finishT=118.4+i*2.7;});
+ karts[0].prog=3*N+40; // pemain juara pada shot podium
+}else if(shot==="start"){state="count";countT=2.4;}
+let last=performance.now();
+function frame(now){const dt=Math.min(.033,(now-last)/1000);last=now;
+ if(!shot)step(dt);draw();requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+</script></body></html>
