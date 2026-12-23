@@ -37,12 +37,15 @@ const NAMES=[["Kamu","#e63946"],["Sinta","#f4a261"],["Bima","#2a9d8f"],["Raka","
 const ITEMS=["boost","pisang","roket"];
 let state="title",countT=0,raceT=0,karts=[],boxes=[],bananas=[],rockets=[],particles=[],finishOrder=[],msg="",msgT=0;
 const keys={};
+let paused=false,muted=false;
 addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(e.key.toLowerCase()))e.preventDefault();
- if(e.key===" "&&state==="race")useItem(karts[0]);
+ if((e.key==="p"||e.key==="P"||e.key==="Escape")&&(state==="race"||state==="count")){paused=!paused;flash(paused?"Jeda — tekan P untuk lanjut":"Lanjut!");}
+ if(e.key==="m"||e.key==="M"){muted=!muted;flash(muted?"Suara mati (M)":"Suara hidup (M)");}
+ if(e.key===" "&&state==="race"&&!paused)useItem(karts[0]);
  if((e.key==="Enter"||e.key===" ")&&state==="title")startRace();
  if((e.key==="Enter"||e.key==="r"||e.key==="R")&&state==="finish")startRace();});
 addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
-let audio=null;function beep(f,d=.12,type="square",g=.05){try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();
+let audio=null;function beep(f,d=.12,type="square",g=.05){if(muted)return;try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();
  const o=audio.createOscillator(),v=audio.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,audio.currentTime);
  v.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);o.connect(v).connect(audio.destination);o.start();o.stop(audio.currentTime+d);}catch(e){}}
 function gridSpot(slot){ // slot 0..7 di belakang garis start (idx 0), dua kolom
@@ -303,6 +306,10 @@ if(shot==="play"||shot==="item"){
 }else if(shot==="start"){state="count";countT=2.4;}
 let last=performance.now();
 function frame(now){const dt=Math.min(.033,(now-last)/1000);last=now;
- if(!shot)step(dt);draw();requestAnimationFrame(frame);}
+ if(!shot&&!paused)step(dt);draw();
+ if(paused&&!shot){ctx.fillStyle="#04121acc";ctx.fillRect(0,0,W,H);ctx.fillStyle="#fff";
+  ctx.font="bold 54px system-ui";ctx.textAlign="center";ctx.fillText("JEDA",W/2,H/2-10);
+  ctx.font="22px system-ui";ctx.fillText("Tekan P atau Esc untuk lanjut • M untuk suara",W/2,H/2+34);}
+ requestAnimationFrame(frame);}
 requestAnimationFrame(frame);
 </script></body></html>
